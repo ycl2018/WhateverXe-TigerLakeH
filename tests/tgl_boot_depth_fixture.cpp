@@ -11,6 +11,7 @@ static bool checkKernelArgument(const char *name) { return !strcmp(name,bootArgu
 
 // PRODUCTION_STATE
 static void *volatile tglEDPKeptFB {};
+static void *volatile tglEDPLegacyFB {};
 using Compare = bool(*)(void*,void*,void*,void*,const void*,void*);
 struct IORegistryEntry {
     static IORegistryEntry *getRegistryRoot() {static IORegistryEntry root; return &root;}
@@ -19,7 +20,9 @@ struct IORegistryEntry {
 static unsigned fault;
 static unsigned panelDDI;
 static bool forceNative;
+static unsigned prepareCalls;
 struct XE {
+    uintptr_t tglRetainedModeCaller=1;
     void *tglObservationController;
     Compare orgTGLRetainedMode;
     bool orgTGLReadAUX=true;
@@ -28,10 +31,15 @@ struct XE {
     static unsigned wrapTGLReadAUX(void*,unsigned,void*,unsigned);
     // This fixture exercises boot adoption's publication boundary. The
     // retained-depth suite exercises the actual register transaction.
-    static bool prepareDisplay12RGBMode(void*,void*,uint32_t*,bool) {return fault==13;}
+    static bool prepareDisplay12RGBMode(void*,void*,uint32_t*,bool retained) {
+        if(retained)++prepareCalls;
+        return retained && fault==13;
+    }
     static bool selectTGLBootDepth(bool,void*,void*,void*,void*,const void*,void*);
+    static bool wrapTGLRetainedMode(void*,void*,void*,void*,const void*,void*);
 } self,*callbackXE=&self;
 #define FunctionCast(fn,p) (p)
+#define __builtin_return_address(n) reinterpret_cast<void *>(uintptr_t(1))
 // PRODUCTION_DECISION
 
 static std::map<uint32_t,uint32_t> registers;
@@ -134,11 +142,13 @@ int main(int argc,char **argv) {
     }
     // Retain the pre-0.8.6 positive history: a firmware-lit TGL Pipe A/DDI A
     // with the requested active size must not retrain merely because the donor
-    // proposes different blanking, depth, lane count or source size. The cache
-    // must describe the live stream. Physical-route changes, explicit receiver
-    // lane loss, a forced native modeset and live-stream drift still reject it.
+    // proposes different blanking, depth, lane count or source size. A private
+    // probe may describe the live stream, while the caller's mode stays owned
+    // by the donor. Physical-route changes, explicit receiver lane loss, a
+    // forced native modeset and live-stream drift still reject it.
     for(unsigned scenario=0;scenario<9;++scenario) {
         fault=scenario==8?1:0;panelDDI=scenario==2?1:0;forceNative=scenario==3;
+        prepareCalls=0;
         registers={{0x45404,5},{0x70008,0xc0000000},{0x60400,0x8a030006},{0x60404,0},
             {0x64000,0x80000006},{0x46140,0x10000000},{0x60540,0x80040300},
             {0x78000,0},{0x78004,0},{0x164280,0},{0x46010,0xcc000000},{0x51004,0},
@@ -146,7 +156,7 @@ int main(int argc,char **argv) {
             {0x6001c,3199U<<16|1999U},{0x60030,36},{0x60034,40},
             {0x60040,6},{0x60044,5},{0x70030,0x01000010},{0x60410,1}};
         for(unsigned i=0;i<6;++i)registers[0x60000+4*i]=0x10203040+i;
-        tglBootPanels[0]={};tglEDPKeptFB=nullptr;bootArgument="-wex-tgl-edp-keep";
+        tglBootPanels[0]={};tglEDPKeptFB=tglEDPLegacyFB=nullptr;bootArgument="-wex-tgl-edp-keep";
         captureTGLBootPanels([](auto r){return reg(nullptr,r);});
         auto &boot=tglBootPanels[0];assert(boot.phase==Available);
         uint32_t actual[60]{},request[60]{};
@@ -170,11 +180,25 @@ int main(int argc,char **argv) {
         timing.pixelClock=648000000;
         if(scenario==4)registers[0x6001c]++;
         uint32_t before[60];memcpy(before,request,sizeof(before));
-        const bool full=XE::selectTGLBootDepth(true,ctl,fb,path,request,&timing,nullptr);
+        const bool full=XE::wrapTGLRetainedMode(ctl,fb,path,request,&timing,nullptr);
         const bool eligible=scenario==0 || scenario==5 || scenario==6 || scenario==7;
         if(eligible) {
             assert(!full && tglEDPKeptFB==fb && boot.phase==Retained);
-            assert(!memcmp(request,actual,sizeof(actual)));
+            // The compatibility decision may use a normalized probe, but the
+            // pre-0.8.6 path only suppresses the destructive full modeset. It
+            // must not write live depth state, cached clocks or caller params.
+            assert(!prepareCalls && !Display13FBMemory::field<uint64_t>(fb,0x4358));
+            assert(!memcmp(request,before,sizeof(before)));
+            memcpy(path+0x128,request,sizeof(request)); // caller's partial copy
+            assert(!memcmp(path+0x128,before,sizeof(before)));
+            // The next native partial decision must remain on the legacy owner
+            // path. Falling into retained-depth correction writes the active
+            // MSA/PIPE state during the Apple-logo handoff.
+            assert(!XE::wrapTGLRetainedMode(ctl,fb,path,request,&timing,nullptr));
+            assert(!prepareCalls && !memcmp(request,before,sizeof(before)) && boot.phase==Retained);
+            uint32_t changed[60];memcpy(changed,request,sizeof(changed));++changed[4];
+            assert(XE::wrapTGLRetainedMode(ctl,fb,path,changed,&timing,nullptr));
+            assert(boot.phase==Finished && !tglEDPLegacyFB);
         } else {
             assert(full && !tglEDPKeptFB && boot.phase==Finished);
             assert(!memcmp(request,before,sizeof(before)));

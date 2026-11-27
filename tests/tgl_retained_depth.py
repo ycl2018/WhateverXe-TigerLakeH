@@ -25,6 +25,7 @@ uint32_t regs[3];
 unsigned writes;
 bool nativeUpdate;
 unsigned currentScenario;
+static void *volatile tglEDPLegacyFB {};
 struct Root { void setProperty(const char *, void *, unsigned long) {} };
 struct IORegistryEntry { static Root *getRegistryRoot() {static Root root; return &root;} };
 struct XE {

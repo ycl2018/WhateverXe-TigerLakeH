@@ -104,6 +104,7 @@ methods='\n'.join(fn(x) for x in ['uint8_t *XE::display13SSTPort(', 'bool XE::di
 methods += '\n#define __builtin_return_address(n) uintptr_t(1)\n' + fn('bool XE::wrapTGLRetainedMode(')
 methods += '\n#undef __builtin_return_address\n' + fn('bool XE::prepareDisplay12RGBMode(')
 boundaries='''
+static void *volatile tglEDPLegacyFB {};
 struct Display13FBBootIO:Display13FBPowerIO {
  bool readable(uint32_t r){return r<0x1000000;}
 };

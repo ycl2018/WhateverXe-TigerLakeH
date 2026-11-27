@@ -3214,6 +3214,7 @@ IOSimpleLock *tglProgramLock;
 // -wex-tgl-edp-softsleep state: the framebuffer whose firmware link is kept,
 // and the thread currently inside its prepareToExitWake (display sleep).
 static void *volatile tglEDPKeptFB {};
+static void *volatile tglEDPLegacyFB {};
 static void *volatile tglSoftSleepThread {};
 static volatile bool tglSoftSleepBacklightOff {};
 static bool tglSoftSleepEnabled() {
@@ -18658,6 +18659,7 @@ bool XE::selectTGLBootDepth(bool update, void *controller, void *fb, void *path,
     uint32_t record[] = {pipe, phase, uint32_t(update), boot.firmware.func, wanted[1], 0};
     const auto finish = [&](unsigned reason) {
         __atomic_store_n(&boot.phase,Finished,__ATOMIC_RELEASE);
+        if (tglEDPLegacyFB==fb) tglEDPLegacyFB=nullptr;
         record[5]=reason;
         IORegistryEntry::getRegistryRoot()->setProperty("TGLBootDepthEnd",record,sizeof(record));
         return update;
@@ -18709,27 +18711,31 @@ bool XE::selectTGLBootDepth(bool update, void *controller, void *fb, void *path,
             return finish(fallbackReason);
         if (FunctionCast(wrapTGLRetainedMode,self->orgTGLRetainedMode)(controller,fb,path,plan,&retainedTiming,scaler))
             return finish(12);
-        sink={boot.firmware.symbolKHz,boot.firmware.lanes(),
-            bool(boot.firmware.transport&(1U<<18)),bool(boot.firmware.transport&(1U<<6))};
     }
     boot.fb=fb; boot.path=path; boot.mode=mode;
     memcpy(&boot.request,timing,sizeof(boot.request));
     unsigned checking=Checking;
     if (!__atomic_compare_exchange_n(&boot.phase,&checking,Retained,false,__ATOMIC_RELEASE,__ATOMIC_RELAXED))
         return finish(9);
-    if (prepareDisplay12RGBMode(controller,path,plan,true)) {
-        // The full modeset uses the original requested depth, which can
-        // differ from the rejected boot alternative.
-        Display13Handoff::RGBStreamDepth requested {};
-        if (Display13Handoff::RGBStreamDepth::requested(wanted,ddi,requested))
-            wanted[3]=requested.notification(wanted[3]);
-        return finish(11);
-    }
-    // setupClocks cached the proposed port clock on the framebuffer. The
-    // donor recomputes it at the next modeset; this partial mode uses the GOP clock.
-    const uint64_t linkHz = uint64_t(sink.symbolKHz) * 1000;
-    memcpy(static_cast<uint8_t *>(fb) + 0x4358, &linkHz, sizeof(linkHz));
-    memcpy(params,plan,sizeof(plan));
+    if (official) {
+        if (prepareDisplay12RGBMode(controller,path,plan,true)) {
+            // The full modeset uses the original requested depth, which can
+            // differ from the rejected boot alternative.
+            Display13Handoff::RGBStreamDepth requested {};
+            if (Display13Handoff::RGBStreamDepth::requested(wanted,ddi,requested))
+                wanted[3]=requested.notification(wanted[3]);
+            return finish(11);
+        }
+        // setupClocks cached the proposed port clock on the framebuffer. The
+        // donor recomputes it at the next modeset; this partial mode uses the GOP clock.
+        const uint64_t linkHz = uint64_t(sink.symbolKHz) * 1000;
+        memcpy(static_cast<uint8_t *>(fb) + 0x4358, &linkHz, sizeof(linkHz));
+        memcpy(params,plan,sizeof(plan));
+        if (tglEDPLegacyFB==fb) tglEDPLegacyFB=nullptr;
+    } else tglEDPLegacyFB=fb;
+    // The compatibility fallback is a decision probe only. The pre-0.8.6
+    // path preserved this panel by suppressing the full modeset without
+    // writing active depth state, cached clocks or the caller's parameters.
     tglEDPKeptFB=fb;
     record[5]=official?10:13;
     IORegistryEntry::getRegistryRoot()->setProperty("TGLBootDepthKept",record,sizeof(record));
@@ -18753,6 +18759,7 @@ bool XE::wrapTGLRetainedMode(void *controller, void *fb, void *path, void *param
     if (rgb) prepareDisplay12RGBMode(controller,path,mode,false);
     const bool update=native(controller,fb,path,params,timing,scaler);
     if (update) return selectTGLBootDepth(true,controller,fb,path,params,timing,scaler);
+    if (fb==tglEDPLegacyFB) return false;
     // A native partial decision also ends any bootstrap alternative.
     selectTGLBootDepth(false,controller,fb,path,params,timing,scaler);
     return rgb && prepareDisplay12RGBMode(controller,path,mode,true);
