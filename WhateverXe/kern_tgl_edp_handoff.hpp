@@ -80,5 +80,37 @@ inline bool propose(const Stream &stream, const Receiver &sink, const void *timi
     if (!(measured.pipeMisc & 0x10)) measured.pipeMisc = (measured.pipeMisc & ~0xe0U) | (depth << 5);
     return Display13Handoff::normalize(measured,sink,&retainedTiming,plan);
 }
+
+// Preserve the earlier Tiger Lake Pipe A/DDI A positive contract when the
+// donor asks for a full modeset without changing the link depth. Some panels
+// cannot retrain after firmware handoff even though their running RGB stream
+// already has the requested active size. Publish the actual firmware stream
+// into the partial-mode cache; never retain a different active image, transport,
+// HDR/DSC request or physical output. The caller separately proves that this
+// stream still matches the boot capture and lets the donor approve this plan.
+inline bool preserveSameDepth(const Stream &stream, const void *timing, uint32_t *plan, unsigned ddi) {
+    if (!timing || !plan || ddi != 0 || ((stream.func >> 27) & 15) != 1 ||
+        ((stream.func ^ plan[1]) & 0x700000U) ||
+        ((stream.func ^ plan[1]) & ~0x10eU) ||
+        (stream.timings[0] & 0x3fffU) != (plan[4] & 0x3fffU) ||
+        (stream.timings[3] & 0x1fffU) != (plan[7] & 0x1fffU) ||
+        field<uint16_t>(timing,0x88) != 1 || field<uint16_t>(timing,0x8e) > 1 ||
+        field<uint32_t>(timing,0x84) || field<uint16_t>(timing,0x90) ||
+        (plan[3] & 0xc006) || (plan[12] & 0x08000800)) return false;
+    uint32_t retained[0xf0/4];
+    memcpy(retained,plan,sizeof(retained));
+    retained[1]=stream.func;
+    memcpy(retained+4,stream.timings,sizeof(stream.timings));
+    retained[10]=stream.source;
+    retained[12]=(retained[12]&~0xfcU)|(stream.pipeMisc&0xfcU);
+    Display13Handoff::RGBStreamDepth depth {};
+    if (!Display13Handoff::RGBStreamDepth::requested(retained,ddi,depth)) return false;
+    retained[3]=depth.notification(retained[3]);
+    const Receiver sink {stream.symbolKHz,stream.lanes(),
+        bool(stream.transport&(1U<<18)),bool(stream.transport&(1U<<6))};
+    if (!Display13Handoff::normalize(stream,sink,timing,retained)) return false;
+    memcpy(plan,retained,sizeof(retained));
+    return true;
+}
 }
 #endif

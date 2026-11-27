@@ -17,12 +17,14 @@ struct IORegistryEntry {
     void setProperty(const char*,void*,size_t) {}
 };
 static unsigned fault;
+static unsigned panelDDI;
+static bool forceNative;
 struct XE {
     void *tglObservationController;
     Compare orgTGLRetainedMode;
     bool orgTGLReadAUX=true;
     uint32_t (*orgTGLRegisterRead)(void*,uint32_t);
-    static unsigned tglPanelDepthPort(void*) { return 0; }
+    static unsigned tglPanelDepthPort(void*) { return panelDDI; }
     static unsigned wrapTGLReadAUX(void*,unsigned,void*,unsigned);
     // This fixture exercises boot adoption's publication boundary. The
     // retained-depth suite exercises the actual register transaction.
@@ -66,6 +68,7 @@ int main(int argc,char **argv) {
         redirect(donor+0x4eefc,reinterpret_cast<uintptr_t>(noSDP));
     }
     for(fault=0;fault<14;++fault) {
+        panelDDI=0;forceNative=false;
         tglEDPKeptFB=nullptr;
         // Actual TL156MDMP01 DDI and PIPE values. Rate, timings, precision
         // bounds and lane status are compatible synthetic inputs.
@@ -128,6 +131,47 @@ int main(int argc,char **argv) {
         if(fault==0)invalidateTGLBootPanels();else put(fb,0x4250,1U);
         memcpy(plan,old,sizeof(plan));
         assert(XE::selectTGLBootDepth(true,ctl,fb,path,plan,&timing,nullptr) && !memcmp(old,plan,sizeof(plan)));
+    }
+    // Retain the pre-0.8.6 positive history: a firmware-lit TGL Pipe A/DDI A
+    // with the requested active size must not retrain merely because blanking
+    // changed at the donor boundary. The retained cache describes hardware.
+    for(unsigned scenario=0;scenario<5;++scenario) {
+        fault=0;panelDDI=scenario==2?1:0;forceNative=scenario==3;
+        registers={{0x45404,5},{0x70008,0xc0000000},{0x60400,0x8a030006},{0x60404,0},
+            {0x64000,0x80000006},{0x46140,0x10000000},{0x60540,0x80040300},
+            {0x78000,0},{0x78004,0},{0x164280,0},{0x46010,0xcc000000},{0x51004,0},
+            {0x164284,337|(16384<<10)},{0x164288,(2<<2)|(1<<6)},
+            {0x6001c,3199U<<16|1999U},{0x60030,36},{0x60034,40},
+            {0x60040,6},{0x60044,5},{0x70030,0x01000010},{0x60410,1}};
+        for(unsigned i=0;i<6;++i)registers[0x60000+4*i]=0x10203040+i;
+        tglBootPanels[0]={};tglEDPKeptFB=nullptr;bootArgument="-wex-tgl-edp-keep";
+        captureTGLBootPanels([](auto r){return reg(nullptr,r);});
+        auto &boot=tglBootPanels[0];assert(boot.phase==Available);
+        uint32_t actual[60]{},request[60]{};
+        actual[1]=boot.firmware.func;actual[3]=0x21;actual[12]=boot.firmware.pipeMisc;
+        memcpy(actual+4,boot.firmware.timings,sizeof(boot.firmware.timings));
+        actual[10]=boot.firmware.source;actual[14]=boot.firmware.linkM;actual[15]=boot.firmware.linkN;
+        actual[16]=boot.firmware.dataM;actual[17]=boot.firmware.dataN;
+        memcpy(request,actual,sizeof(request));request[4]+=1U<<16; // blanking only
+        if(scenario==1)++request[4]; // active width is a different mode
+        alignas(8) uint8_t ctl[0x1000]{},fb[0x4400]{},path[0x3660]{},port[0x600]{},cfg[16]{};
+        put(fb,0x1d0,ctl+0);put(ctl,0xc40,ctl+0);put(path,0x3648,port+0);put(port,0x548,cfg+0);
+        memcpy(path+0x128,actual,sizeof(actual));self.tglObservationController=ctl;self.orgTGLRegisterRead=reg;
+        self.orgTGLRetainedMode=+[](void*,void*,void *p,void *candidate,const void*,void*) {
+            return forceNative || memcmp(candidate,static_cast<uint8_t *>(p)+0x128,0xf0);
+        };
+        IODetailedTimingInformationV2 timing{};timing.pixelEncoding=1;timing.bitsPerColorComponent=2;
+        timing.pixelClock=648000000;
+        if(scenario==4)registers[0x6001c]++;
+        uint32_t before[60];memcpy(before,request,sizeof(before));
+        const bool full=XE::selectTGLBootDepth(true,ctl,fb,path,request,&timing,nullptr);
+        if(!scenario) {
+            assert(!full && tglEDPKeptFB==fb && boot.phase==Retained);
+            assert(!memcmp(request,actual,sizeof(actual)));
+        } else {
+            assert(full && !tglEDPKeptFB && boot.phase==Finished);
+            assert(!memcmp(request,before,sizeof(before)));
+        }
     }
     if (!donor) return 0;
     fault=0;
