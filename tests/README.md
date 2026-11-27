@@ -311,6 +311,11 @@ facts remain rejected. OLED-specific nits calibration and physical panel
 brightness are not demonstrated by any CPU mode. Require these modes and the
 native panel/AUX modes when changing this path.
 
+`tgl_boot_depth` also checks that only a successfully retained Tiger Lake boot
+panel publishes its framebuffer to the optional soft-sleep path. Rejected or
+failed handoff candidates must leave that owner unset; the soft-sleep wake and
+panel-power callbacks remain outside this fixture.
+
 Shared firmware identity checks also run inline/external capture and cached facts
 for TGL, ADL/RPL-S, ADL/RPL-P and ADL-N. Consumers follow their physical mapping:
 TGL internal eDP stays on the native panel route, and ADL-S HDMI-B is TC1 rather

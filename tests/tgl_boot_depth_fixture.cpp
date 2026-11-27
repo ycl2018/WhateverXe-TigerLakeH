@@ -10,6 +10,7 @@ static const char *bootArgument = "";
 static bool checkKernelArgument(const char *name) { return !strcmp(name,bootArgument); }
 
 // PRODUCTION_STATE
+static void *volatile tglEDPKeptFB {};
 using Compare = bool(*)(void*,void*,void*,void*,const void*,void*);
 struct IORegistryEntry {
     static IORegistryEntry *getRegistryRoot() {static IORegistryEntry root; return &root;}
@@ -65,6 +66,7 @@ int main(int argc,char **argv) {
         redirect(donor+0x4eefc,reinterpret_cast<uintptr_t>(noSDP));
     }
     for(fault=0;fault<14;++fault) {
+        tglEDPKeptFB=nullptr;
         // Actual TL156MDMP01 DDI and PIPE values. Rate, timings, precision
         // bounds and lane status are compatible synthetic inputs.
         registers={{0x45404,5},{0x70008,0xc0000000},{0x60400,0x8a230006},{0x60404,0},
@@ -113,9 +115,11 @@ int main(int argc,char **argv) {
         bool eligible=fault==0 || fault==7;
         assert(full!=eligible);
         if(full) {
+            assert(!tglEDPKeptFB);
             if(fault==13)old[3]=0x21; // original 8 bpc, not the rejected 6-bpc plan
             assert(!memcmp(old,plan,sizeof(plan)));continue;
         }
+        assert(tglEDPKeptFB==fb);
         assert(plan[1]==0x8a230006 && plan[12]==0x01800050 && plan[3]==1);
         assert(plan[14]==6 && plan[15]==5 && plan[16]==27 && plan[17]==40);
         memcpy(plan,old,sizeof(plan));

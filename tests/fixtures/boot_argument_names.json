@@ -122,7 +122,6 @@
   "-wex-tgl-prog-off": [
     "-tglprogoff"
   ],
-  "-wex-tgl-edp-keep": [],
   "-wex-tgl-edp-softsleep": [],
   "-wex-no-host-rps": [
     "-tglnohostrps"
