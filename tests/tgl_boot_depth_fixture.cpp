@@ -133,10 +133,12 @@ int main(int argc,char **argv) {
         assert(XE::selectTGLBootDepth(true,ctl,fb,path,plan,&timing,nullptr) && !memcmp(old,plan,sizeof(plan)));
     }
     // Retain the pre-0.8.6 positive history: a firmware-lit TGL Pipe A/DDI A
-    // with the requested active size must not retrain merely because blanking
-    // changed at the donor boundary. The retained cache describes hardware.
-    for(unsigned scenario=0;scenario<5;++scenario) {
-        fault=0;panelDDI=scenario==2?1:0;forceNative=scenario==3;
+    // with the requested active size must not retrain merely because the donor
+    // proposes different blanking, depth, lane count or source size. The cache
+    // must describe the live stream. Physical-route changes, explicit receiver
+    // lane loss, a forced native modeset and live-stream drift still reject it.
+    for(unsigned scenario=0;scenario<9;++scenario) {
+        fault=scenario==8?1:0;panelDDI=scenario==2?1:0;forceNative=scenario==3;
         registers={{0x45404,5},{0x70008,0xc0000000},{0x60400,0x8a030006},{0x60404,0},
             {0x64000,0x80000006},{0x46140,0x10000000},{0x60540,0x80040300},
             {0x78000,0},{0x78004,0},{0x164280,0},{0x46010,0xcc000000},{0x51004,0},
@@ -152,20 +154,25 @@ int main(int argc,char **argv) {
         memcpy(actual+4,boot.firmware.timings,sizeof(boot.firmware.timings));
         actual[10]=boot.firmware.source;actual[14]=boot.firmware.linkM;actual[15]=boot.firmware.linkN;
         actual[16]=boot.firmware.dataM;actual[17]=boot.firmware.dataN;
-        memcpy(request,actual,sizeof(request));request[4]+=1U<<16; // blanking only
+        memcpy(request,actual,sizeof(request));request[4]+=1U<<16; // blanking differs
         if(scenario==1)++request[4]; // active width is a different mode
+        if(scenario==5 || scenario==8)request[1]^=1U<<20; // 8 to 10 bpc
+        if(scenario==6)request[1]=(request[1]&~0xeU)|2U; // four lanes to two
+        if(scenario==7)request[10]+=1U<<16; // different source width
         alignas(8) uint8_t ctl[0x1000]{},fb[0x4400]{},path[0x3660]{},port[0x600]{},cfg[16]{};
         put(fb,0x1d0,ctl+0);put(ctl,0xc40,ctl+0);put(path,0x3648,port+0);put(port,0x548,cfg+0);
         memcpy(path+0x128,actual,sizeof(actual));self.tglObservationController=ctl;self.orgTGLRegisterRead=reg;
         self.orgTGLRetainedMode=+[](void*,void*,void *p,void *candidate,const void*,void*) {
             return forceNative || memcmp(candidate,static_cast<uint8_t *>(p)+0x128,0xf0);
         };
-        IODetailedTimingInformationV2 timing{};timing.pixelEncoding=1;timing.bitsPerColorComponent=2;
+        IODetailedTimingInformationV2 timing{};timing.pixelEncoding=1;
+        timing.bitsPerColorComponent=(scenario==5 || scenario==8)?4:2;
         timing.pixelClock=648000000;
         if(scenario==4)registers[0x6001c]++;
         uint32_t before[60];memcpy(before,request,sizeof(before));
         const bool full=XE::selectTGLBootDepth(true,ctl,fb,path,request,&timing,nullptr);
-        if(!scenario) {
+        const bool eligible=scenario==0 || scenario==5 || scenario==6 || scenario==7;
+        if(eligible) {
             assert(!full && tglEDPKeptFB==fb && boot.phase==Retained);
             assert(!memcmp(request,actual,sizeof(actual)));
         } else {

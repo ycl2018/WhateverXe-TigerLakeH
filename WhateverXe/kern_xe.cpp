@@ -18680,21 +18680,34 @@ bool XE::selectTGLBootDepth(bool update, void *controller, void *fb, void *path,
     uint32_t plan[0xf0/4];
     memcpy(plan,params,sizeof(plan));
     const bool depthPromotion=(wanted[1]^boot.firmware.func)&0x700000U;
+    bool official=false;
+    unsigned fallbackReason=2;
     if (depthPromotion) {
         const auto aux = [&](uint32_t reg,void *out,uint32_t size) {return !wrapTGLReadAUX(port,reg,out,size);};
         if (!Display13Handoff::receiver(aux,boot.firmware.lanes(),true,sink)) return finish(5);
-        if (!TGLEDPHandoff::propose(boot.firmware,sink,timing,plan)) return finish(6);
-        if (FunctionCast(wrapTGLRetainedMode,self->orgTGLRetainedMode)(controller,fb,path,plan,timing,scaler))
-            return finish(7);
-        if (!Display13Handoff::receiver(aux,boot.firmware.lanes(),true,confirmed) ||
-            sink.symbolKHz != confirmed.symbolKHz || sink.enhanced != confirmed.enhanced ||
-            sink.alternateReset != confirmed.alternateReset || !sameSource()) return finish(8);
-    } else {
-        // Keep the validated earlier behavior for a firmware-lit panel that
-        // cannot survive a redundant full modeset. This is deliberately
-        // narrower than the depth-promotion path: exact TGL Pipe A/DDI A only.
-        if (pipe || !TGLEDPHandoff::preserveSameDepth(boot.firmware,timing,plan,ddi)) return finish(2);
-        if (FunctionCast(wrapTGLRetainedMode,self->orgTGLRetainedMode)(controller,fb,path,plan,timing,scaler))
+        if (TGLEDPHandoff::propose(boot.firmware,sink,timing,plan)) {
+            if (FunctionCast(wrapTGLRetainedMode,self->orgTGLRetainedMode)(controller,fb,path,plan,timing,scaler))
+                return finish(7);
+            if (!Display13Handoff::receiver(aux,boot.firmware.lanes(),true,confirmed) ||
+                sink.symbolKHz != confirmed.symbolKHz || sink.enhanced != confirmed.enhanced ||
+                sink.alternateReset != confirmed.alternateReset || !sameSource()) return finish(8);
+            official=true;
+        } else {
+            // propose may normalize fields before a later validation rejects
+            // the strict alternative. The compatibility fallback must inspect
+            // the donor's original request, not that partial proposal.
+            memcpy(plan,params,sizeof(plan));
+            fallbackReason=6;
+        }
+    }
+    if (!official) {
+        // Keep the immutable pre-0.8.6 positive behavior for a firmware-lit
+        // TGL Pipe A/DDI A panel. Unlike the strict depth proposal, normalize
+        // donor blanking, source, lane and depth differences to live hardware.
+        IODetailedTimingInformationV2 retainedTiming;
+        if (pipe || !TGLEDPHandoff::preserveLive(boot.firmware,timing,plan,ddi,retainedTiming))
+            return finish(fallbackReason);
+        if (FunctionCast(wrapTGLRetainedMode,self->orgTGLRetainedMode)(controller,fb,path,plan,&retainedTiming,scaler))
             return finish(12);
         sink={boot.firmware.symbolKHz,boot.firmware.lanes(),
             bool(boot.firmware.transport&(1U<<18)),bool(boot.firmware.transport&(1U<<6))};
@@ -18718,7 +18731,7 @@ bool XE::selectTGLBootDepth(bool update, void *controller, void *fb, void *path,
     memcpy(static_cast<uint8_t *>(fb) + 0x4358, &linkHz, sizeof(linkHz));
     memcpy(params,plan,sizeof(plan));
     tglEDPKeptFB=fb;
-    record[5]=depthPromotion?10:13;
+    record[5]=official?10:13;
     IORegistryEntry::getRegistryRoot()->setProperty("TGLBootDepthKept",record,sizeof(record));
     return false;
 }

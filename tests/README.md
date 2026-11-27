@@ -28,10 +28,10 @@ TL156MDMP01 record and on the alternative plan for the retained link with
 `-wex-tgl-edp-keep`. Without that argument, an 8 bpc boot mode must allow
 the native initial and repeated 10 bpc request without changing its plan.
 The CPU mode also retains the earlier positive Tiger Lake contract when the
-firmware RGB stream and requested active size are unchanged at the same depth,
-normalizing a blanking-only request to the live Pipe A/DDI A stream. Active-size
-changes, a different DDI, forced native modesets and live-stream drift remain
-full modesets.
+firmware RGB stream and requested active size are unchanged, normalizing donor
+blanking, source-size, lane-count and depth differences to the live Pipe A/DDI A
+stream. Active-size changes, a different DDI, explicit receiver lane loss,
+forced native modesets and live-stream drift remain full modesets.
 Timing, PLL, M/N and AUX values supplied by the fixture are synthetic.
 Checks cover source changes, receiver lane loss, native forced modesets,
 HDR, DSC, VSC, refresh changes and retirement at the next mode or stop.
