@@ -155,5 +155,8 @@
   "-wex-skip-gputicks": [],
   "-wex-blmax": [],
   "-wex-blmin": [],
-  "-wex-no-edp": []
+  "-wex-no-edp": [],
+  "-wex-edp-fix-training": [],
+  "-wex-edp-optional-rate": [],
+  "-wex-edp-wake-cycle": []
 }
