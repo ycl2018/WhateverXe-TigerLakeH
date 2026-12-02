@@ -158,5 +158,6 @@
   "-wex-no-edp": [],
   "-wex-edp-fix-training": [],
   "-wex-edp-optional-rate": [],
-  "-wex-edp-wake-cycle": []
+  "-wex-edp-wake-cycle": [],
+  "-wex-edp-full-cycle": []
 }
