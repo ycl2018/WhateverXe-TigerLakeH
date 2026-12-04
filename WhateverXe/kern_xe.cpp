@@ -18676,8 +18676,20 @@ bool XE::selectTGLBootDepth(bool update, void *controller, void *fb, void *path,
         Display13Handoff::Stream live {};
         unsigned code = 0;
         if (!TGLEDPHandoff::capture(read,pipe,live)) code = 0x100u + TGLEDPHandoff::captureFail();
-        else if (memcmp(&boot.firmware,&live,sizeof(live))) code = 0x200u;
-        else if (read(0x60410+pipe*0x1000) & 0xc006) code = 0x300u;
+        else {
+            // PIPE_MISC bit 4 selects dithering and bits 3:2 its type; neither
+            // describes the active stream. Linux i915 (intel_display_regs.h)
+            // defines PIPE_MISC_DITHER_ENABLE as bit 4, DITHER_TYPE as 3:2 and
+            // BPC as 7:5, and the donor may enable dither after the boot
+            // capture without changing timings, lanes or BPC. BPC still takes
+            // part, so a real depth change is not hidden here.
+            auto bootStream = boot.firmware;
+            auto liveStream = live;
+            bootStream.pipeMisc &= ~0x1cU;
+            liveStream.pipeMisc &= ~0x1cU;
+            if (memcmp(&bootStream,&liveStream,sizeof(liveStream))) code = 0x200u;
+            else if (read(0x60410+pipe*0x1000) & 0xc006) code = 0x300u;
+        }
         if (code) {
             // Record which precondition failed and both snapshots in registers
             // rather than struct order so a single boot can be decoded offline.
