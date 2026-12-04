@@ -8,49 +8,65 @@ using Display13Handoff::Stream;
 using Display13Handoff::Receiver;
 using Display13FBMemory::field;
 
+// Diagnostic only: the rejection point inside capture(), 0 when accepted. The
+// caller mirrors this into TGLBootDepthCapture so one boot tells us which
+// precondition this machine fails instead of a single opaque reason code.
+inline unsigned &captureFail() { static unsigned value {}; return value; }
+
 template<class Read> bool capture(Read read, unsigned pipe, Stream &s) {
-    if (pipe >= 4) return false;
+    const auto fail = [](unsigned code) { captureFail() = code; return false; };
+    if (pipe >= 4) return fail(1);
     const auto power = read(0x45404);
     // Tiger Lake pipe A belongs to PW1, pipes B/C/D to PW3/4/5.
     const unsigned well[] = {0, 2, 3, 4};
-    if (power == UINT32_MAX || !(power & (1U << (2 * well[pipe])))) return false;
+    if (power == UINT32_MAX || !(power & (1U << (2 * well[pipe])))) return fail(2);
     const unsigned bank = pipe * 0x1000;
     const auto conf = read(0x70008 + bank);
-    if (conf == UINT32_MAX || (conf & 0xc0000000) != 0xc0000000) return false;
+    if (conf == UINT32_MAX || (conf & 0xc0000000) != 0xc0000000) return fail(3);
     s.func = read(0x60400 + bank);
     const auto port = (s.func >> 27) & 15;
-    if ((port != 1 && port != 2) || (s.func & 0x87008200) != 0x82000000 ||
-        ((s.func >> 20) & 7) > 2 || read(0x60404 + bank) != 0) return false;
-    if (s.lanes() != 1 && s.lanes() != 2 && s.lanes() != 4) return false;
+    if (port != 1 && port != 2) return fail(4);
+    if ((s.func & 0x87008200) != 0x82000000) return fail(5);
+    if (((s.func >> 20) & 7) > 2) return fail(6);
+    if (read(0x60404 + bank) != 0) return fail(7);
+    if (s.lanes() != 1 && s.lanes() != 2 && s.lanes() != 4) return fail(8);
     const unsigned ddi = port - 1;
     const auto buffer = read(0x64000 + ddi * 0x100);
     const auto clock = read(0x46140 + 4 * pipe);
     s.transport = read(0x60540 + bank);
-    if ((buffer & 0x800000c0) != 0x80000000 || ((buffer >> 1) & 7) + 1 != s.lanes() ||
-        (clock >> 28) != port || (s.transport & ~0x40040U) != 0x80000300U) return false;
+    if ((buffer & 0x800000c0) != 0x80000000) return fail(9);
+    if (((buffer >> 1) & 7) + 1 != s.lanes()) return fail(10);
+    if ((clock >> 28) != port) return fail(11);
+    if ((s.transport & ~0x40040U) != 0x80000300U) return fail(12);
     // A powered-down DSC domain cannot own a running compressor.
     if ((pipe || (power & 4)) && ((read(0x78000 + pipe * 0x200) & 0xf0300000) ||
-                                  (read(0x78004 + pipe * 0x200) & 0x80008000))) return false;
+                                  (read(0x78004 + pipe * 0x200) & 0x80008000))) return fail(13);
     const auto mux = read(0x164280);
     s.mux = (mux >> (2 * ddi)) & 3;
-    if ((mux & (1U << (10 + ddi))) || s.mux > 1) return false;
+    if (mux & (1U << (10 + ddi))) return fail(14);
+    if (s.mux > 1) return fail(15);
     s.pll = read(0x46010 + 4 * s.mux);
     const unsigned refs[] = {24000,19200,38400};
     const unsigned ref = read(0x51004) >> 29;
-    if (ref >= 3 || s.pll == UINT32_MAX || (s.pll & 0xcc000000) != 0xcc000000) return false;
+    if (ref >= 3) return fail(16);
+    if (s.pll == UINT32_MAX || (s.pll & 0xcc000000) != 0xcc000000) return fail(17);
     s.symbolKHz = Display13Handoff::comboRate(refs[ref], read(0x164284 + 8 * s.mux), read(0x164288 + 8 * s.mux));
     for (unsigned i = 0; i < 6; ++i) {
         s.timings[i] = read(0x60000 + bank + 4 * i);
-        if (s.timings[i] == UINT32_MAX) return false;
+        if (s.timings[i] == UINT32_MAX) return fail(18);
     }
     s.source = read(0x6001c + bank);
     s.dataM = read(0x60030 + bank); s.dataN = read(0x60034 + bank);
     s.linkM = read(0x60040 + bank); s.linkN = read(0x60044 + bank);
     s.pipeMisc = read(0x70030 + bank) & 0x080008fc;
-    return s.symbolKHz && !(s.pipeMisc & 0x08000800) && s.source != UINT32_MAX &&
-        s.dataM && !(s.dataM & 0x81000000) && (s.dataM & 0xffffff) && (s.dataM & 0xffffff) <= s.dataN &&
-        s.dataN && !(s.dataN & 0xff000000) && s.linkM && !(s.linkM & 0xff000000) &&
-        s.linkN && !(s.linkN & 0xff000000);
+    if (!s.symbolKHz) return fail(19);
+    if (s.pipeMisc & 0x08000800) return fail(20);
+    if (s.source == UINT32_MAX) return fail(21);
+    if (!s.dataM || (s.dataM & 0x81000000) || !(s.dataM & 0xffffff) || (s.dataM & 0xffffff) > s.dataN) return fail(22);
+    if (!s.dataN || (s.dataN & 0xff000000)) return fail(23);
+    if (!s.linkM || (s.linkM & 0xff000000)) return fail(24);
+    if (!s.linkN || (s.linkN & 0xff000000)) return fail(25);
+    return true;
 }
 
 // Restrict the alternative to the same SDR mode, same lane count and port,

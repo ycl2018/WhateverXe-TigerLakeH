@@ -18674,8 +18674,28 @@ bool XE::selectTGLBootDepth(bool update, void *controller, void *fb, void *path,
     };
     const auto sameSource = [&] {
         Display13Handoff::Stream live {};
-        return TGLEDPHandoff::capture(read,pipe,live) && !memcmp(&boot.firmware,&live,sizeof(live)) &&
-            !(read(0x60410+pipe*0x1000) & 0xc006);
+        unsigned code = 0;
+        if (!TGLEDPHandoff::capture(read,pipe,live)) code = 0x100u + TGLEDPHandoff::captureFail();
+        else if (memcmp(&boot.firmware,&live,sizeof(live))) code = 0x200u;
+        else if (read(0x60410+pipe*0x1000) & 0xc006) code = 0x300u;
+        if (code) {
+            // Record which precondition failed and both snapshots in registers
+            // rather than struct order so a single boot can be decoded offline.
+            const uint32_t *bootWords = reinterpret_cast<const uint32_t *>(&boot.firmware);
+            const uint32_t *liveWords = reinterpret_cast<const uint32_t *>(&live);
+            const unsigned words = sizeof(Display13Handoff::Stream) / 4;
+            uint32_t diag[52] {};
+            diag[0] = code;
+            diag[1] = read(0x60410 + pipe * 0x1000);
+            diag[2] = read(0x60404 + pipe * 0x1000);
+            diag[3] = read(0x45404);
+            diag[4] = read(0x164280);
+            diag[5] = read(0x70008 + pipe * 0x1000);
+            for (unsigned i = 0; i < words && i < 22; ++i) diag[6 + i] = bootWords[i];
+            for (unsigned i = 0; i < words && i < 22; ++i) diag[30 + i] = liveWords[i];
+            IORegistryEntry::getRegistryRoot()->setProperty("TGLBootDepthCapture",diag,sizeof(diag));
+        }
+        return code == 0;
     };
     if (!sameSource()) return finish(4);
     Display13Handoff::Receiver sink {}, confirmed {};
