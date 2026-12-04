@@ -18964,8 +18964,20 @@ bool XE::selectTGLBootDepth(bool update, void *controller, void *fb, void *path,
         IODetailedTimingInformationV2 retainedTiming;
         if (pipe || !TGLEDPHandoff::preserveLive(boot.firmware,timing,plan,ddi,retainedTiming))
             return finish(fallbackReason);
-        if (FunctionCast(wrapTGLRetainedMode,self->orgTGLRetainedMode)(controller,fb,path,plan,&retainedTiming,scaler))
-            return finish(12);
+        if (FunctionCast(wrapTGLRetainedMode,self->orgTGLRetainedMode)(controller,fb,path,plan,&retainedTiming,scaler)) {
+            // The donor asks for a complete modeset even though the running
+            // stream still matches the boot capture, and that full modeset is
+            // what leaves this firmware-lit panel dark. Suppress it exactly as
+            // the pre-0.8.6 keep hook did (return keep ? false : update) instead
+            // of delegating the normalized partial plan to the donor again.
+            __atomic_store_n(&boot.phase,Finished,__ATOMIC_RELEASE);
+            if (tglEDPLegacyFB==fb) tglEDPLegacyFB=nullptr;
+            record[5]=14;
+            IORegistryEntry::getRegistryRoot()->setProperty("TGLBootDepthEnd",record,sizeof(record));
+            tglEDPKeptFB=fb;
+            IORegistryEntry::getRegistryRoot()->setProperty("TGLBootDepthKept",record,sizeof(record));
+            return false;
+        }
     }
     boot.fb=fb; boot.path=path; boot.mode=mode;
     memcpy(&boot.request,timing,sizeof(boot.request));

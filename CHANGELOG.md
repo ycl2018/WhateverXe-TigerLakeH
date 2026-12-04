@@ -14,7 +14,7 @@ Use with WhateverXe Graphics 0.4.6.
 - Fix missing texture-copy results when rendering and copying within the same command buffer.
 - Prevent a work-queue kernel panic while dependent GPU work is still making progress.
 - Fix native low-latency hardware H.264 encoding on the tested Tiger Lake system on Monterey through Tahoe.
-- Keep the firmware eDP mode on Tiger Lake when the driver enables `PIPE_MISC` dithering after the boot capture, instead of treating the dither bits as a changed source and falling back to a full modeset.
+- Keep the firmware eDP mode on Tiger Lake when the driver enables `PIPE_MISC` dithering after the boot capture, instead of treating the dither bits as a changed source and falling back to a full modeset. When the driver still requests a complete modeset for the unchanged stream, the boot mode is kept as with the earlier `-wex-tgl-edp-keep` implementations.
 
 Low-latency H.264 session creation on the tested Alder Lake-H system still fails on Big Sur through Tahoe. Big Sur frame drops and GPU hangs during some video workloads remain unresolved.
 
