@@ -58,6 +58,15 @@ struct TGLBootPanel {
     IODetailedTimingInformationV2 request {};
 };
 TGLBootPanel tglBootPanels[4];
+// A forced native modeset must stay native: the donor can demand a full mode
+// set even when the normalized partial plan matches the live stream, and that
+// demand is indistinguishable from a genuine parameter mismatch here. Overriding
+// it is what the pre-0.8.6 hwRegsNeedUpdate hook did, but it contradicts the
+// default "forced native stays native" contract, so it is opt-in only.
+static bool tglBootKeepOverride() {
+ static int v=-1;if(v<0)v=checkKernelArgument("-wex-tgl-edp-keep-override") ? 1 : 0;
+ return v==1;
+}
 // A healthy firmware link alone does not justify suppressing a native
 // full modeset. Only arm the initial handoff when explicitly requested.
 template<class Read> void captureTGLBootPanels(Read read) {
@@ -3286,6 +3295,7 @@ static bool tglSoftSleepEnabled() {
  static int v=-1;if(v<0)v=checkKernelArgument("-wex-tgl-edp-softsleep") ? 1 : 0;
  return v==1;
 }
+
 static bool tglSoftSleepActive(void *fb=nullptr) {
  return tglSoftSleepThread==current_thread() && tglEDPKeptFB && (!fb || fb==tglEDPKeptFB);
 }
@@ -18965,11 +18975,13 @@ bool XE::selectTGLBootDepth(bool update, void *controller, void *fb, void *path,
         if (pipe || !TGLEDPHandoff::preserveLive(boot.firmware,timing,plan,ddi,retainedTiming))
             return finish(fallbackReason);
         if (FunctionCast(wrapTGLRetainedMode,self->orgTGLRetainedMode)(controller,fb,path,plan,&retainedTiming,scaler)) {
-            // The donor asks for a complete modeset even though the running
-            // stream still matches the boot capture, and that full modeset is
-            // what leaves this firmware-lit panel dark. Suppress it exactly as
-            // the pre-0.8.6 keep hook did (return keep ? false : update) instead
-            // of delegating the normalized partial plan to the donor again.
+            // The donor demands a complete mode set although the running stream
+            // still matches the boot capture. A forced native decision and a
+            // parameter mismatch are indistinguishable from here, so the
+            // default stays native (finish 12) and the pre-0.8.6 suppression of
+            // that destructive full modeset is available only on explicit
+            // request (-wex-tgl-edp-keep-override).
+            if (!tglBootKeepOverride()) return finish(12);
             __atomic_store_n(&boot.phase,Finished,__ATOMIC_RELEASE);
             if (tglEDPLegacyFB==fb) tglEDPLegacyFB=nullptr;
             record[5]=14;

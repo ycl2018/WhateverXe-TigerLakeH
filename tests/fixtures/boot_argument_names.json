@@ -116,6 +116,7 @@
     "-n97displaytrace"
   ],
   "-wex-tgl-edp-keep": [],
+  "-wex-tgl-edp-keep-override": [],
   "-wex-tgl-off": [
     "-igfxtgloff"
   ],
