@@ -7,6 +7,7 @@ Use with WhateverXe Graphics 0.4.6.
 ### Added
 
 - Add `-wex-no-edp` for Tiger Lake systems without an internal eDP panel, avoiding AUX requests to the absent panel.
+- Add `-wex-edp-fix-training`, `-wex-edp-optional-rate`, `-wex-edp-wake-cycle` and `-wex-edp-full-cycle` for Tiger Lake internal eDP panels. They repair the panel DDI/AUX power domain and link training, answer optional link rates that read back as zero, and replay the panel power cycle after display sleep. The implementations come from qqaoshi888's WhateverXe branch and the RedmiBook Pro 15 2021 patch set; each stays opt-in.
 
 ### Fixed
 

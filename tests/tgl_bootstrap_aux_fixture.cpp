@@ -27,6 +27,13 @@ struct XE {
  static uint32_t wrapTGLI2CAUX(void*,uint32_t,uint32_t*,uint32_t,uint8_t);
 };
 XE driver,*callbackXE=&driver;
+uint32_t writeNative(void*,uint32_t,void*,uint32_t);
+// The optional-link-rate adapter is a separate opt-in path; this fixture only
+// checks that it forwards to the native write unchanged when it is disabled.
+namespace TGLEDPTraining {
+void optionalRateFixRead(void*,uint32_t,void*,uint32_t){}
+uint32_t optionalRateWrite(void *p,uint32_t a,void *d,uint32_t l){return writeNative(p,a,d,l);}
+}
 #include "wrappers.inc"
 alignas(8) uint8_t controller[0xe00],ports[6][0x600],manager[0x100];uint32_t config[6][8];
 IOLock coldLock;void *noAccess;std::atomic<unsigned> nativeCalls{0};
