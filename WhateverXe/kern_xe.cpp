@@ -18870,6 +18870,37 @@ uint32_t XE::wrapTGLGMBus(void *controller, uint32_t bus, uint32_t speed, void *
 	return result;
 }
 
+// A kept eDP framebuffer must stay kept for every later request as well. The
+// pre-0.8.6 hwRegsNeedUpdate hook re-validated each call and kept five of them
+// on this panel; a one-shot bootstrap decision lets the next request reprogram
+// the pipe and leaves the firmware-lit panel dark. Only active with
+// -wex-tgl-edp-keep-override, so the default native decision is unchanged.
+bool XE::selectTGLKeptMode(void *controller, void *fb, void *path, void *params,
+                           const void *timing, void *scaler) {
+    using Display13FBMemory::field;
+    auto self = callbackXE;
+    if (!tglBootKeepOverride() || !fb || !path || !timing || !params || !controller ||
+        fb != tglEDPKeptFB || controller != self->tglObservationController ||
+        field<void *>(fb,0x1d0) != controller) return false;
+    const auto pipe = field<uint32_t>(path,0x3640);
+    if (pipe >= 4) return false;
+    auto access = field<void *>(controller,0xc40);
+    if (!access || !self->orgTGLRegisterRead) return false;
+    const auto read = [&](uint32_t reg) {
+        return FunctionCast(wrapTGLRegisterRead,self->orgTGLRegisterRead)(access,reg);
+    };
+    Display13Handoff::Stream live {};
+    if (!TGLEDPHandoff::capture(read,pipe,live)) return false;
+    uint32_t plan[0xf0/4];
+    memcpy(plan,params,sizeof(plan));
+    IODetailedTimingInformationV2 retainedTiming;
+    if (pipe || !TGLEDPHandoff::preserveLive(live,timing,plan,0,retainedTiming)) return false;
+    static unsigned held {};
+    uint32_t record[] {__sync_add_and_fetch(&held,1),pipe,live.func,live.source};
+    IORegistryEntry::getRegistryRoot()->setProperty("TGLBootDepthHold",record,sizeof(record));
+    return true;
+}
+
 bool XE::selectTGLBootDepth(bool update, void *controller, void *fb, void *path, void *params,
                             const void *timing, void *scaler) {
     using Display13FBMemory::field;
@@ -19037,7 +19068,8 @@ bool XE::wrapTGLRetainedMode(void *controller, void *fb, void *path, void *param
     auto mode=static_cast<uint32_t *>(params);
     if (rgb) prepareDisplay12RGBMode(controller,path,mode,false);
     const bool update=native(controller,fb,path,params,timing,scaler);
-    if (update) return selectTGLBootDepth(true,controller,fb,path,params,timing,scaler);
+    if (update) return selectTGLBootDepth(true,controller,fb,path,params,timing,scaler) &&
+                       !selectTGLKeptMode(controller,fb,path,params,timing,scaler);
     if (fb==tglEDPLegacyFB) return false;
     // A native partial decision also ends any bootstrap alternative.
     selectTGLBootDepth(false,controller,fb,path,params,timing,scaler);

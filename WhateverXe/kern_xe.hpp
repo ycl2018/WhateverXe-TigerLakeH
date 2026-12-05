@@ -553,6 +553,7 @@ private:
 	mach_vm_address_t orgTGLModeTiming {};
 	mach_vm_address_t orgTGLRetainedMode {}, tglRetainedModeCaller {};
 	static bool selectTGLBootDepth(bool update, void *controller, void *fb, void *path, void *params, const void *timing, void *scaler);
+	static bool selectTGLKeptMode(void *controller, void *fb, void *path, void *params, const void *timing, void *scaler);
 	static bool wrapTGLRetainedMode(void *, void *, void *, void *, const void *, void *);
 	bool tglPanelDepthReady {false};
  bool display13PanelPWMReady {},display13PanelPowerReady {},display13PanelProbeReady {};

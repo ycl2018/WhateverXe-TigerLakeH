@@ -41,6 +41,7 @@ struct XE {
     // This fixture starts after the bootstrap decision. Its physical-link
     // alternative is exercised separately with the original mode comparator.
     static bool selectTGLBootDepth(bool update,void*,void*,void*,void*,const void*,void*) {return update;}
+    static bool selectTGLKeptMode(void*,void*,void*,void*,const void*,void*) {return false;}
     static bool wrapTGLRetainedMode(void*,void*,void*,void*,const void*,void*);
     static uint32_t tglPanelDepthPort(void *p) {return p && currentScenario<4 ? 1 : 9;}
 } xe, *callbackXE = &xe;
