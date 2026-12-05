@@ -64,7 +64,6 @@ base=base.replace('struct XE {','''struct XE {
  static uint32_t tglPanelDepthPort(void *p){return Display13FBMemory::field<uint32_t>(p,0x120);}
  static bool tglDPSSTMode(unsigned,unsigned){assert(false);return false;}
  static bool selectTGLBootDepth(bool full,void*,void*,void*,void*,const void*,void*){return full;}
- static bool selectTGLKeptMode(void*,void*,void*,void*,const void*,void*){return false;}
  bool display13FramingReady=true;
  static bool wrapBootModeCompare(void*,void*,void*,void*,const void*,void*);
  static bool prepareDisplay13RGBMode(void*,void*,void*,uint32_t*,const void*,bool);

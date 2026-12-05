@@ -58,15 +58,6 @@ struct TGLBootPanel {
     IODetailedTimingInformationV2 request {};
 };
 TGLBootPanel tglBootPanels[4];
-// A forced native modeset must stay native: the donor can demand a full mode
-// set even when the normalized partial plan matches the live stream, and that
-// demand is indistinguishable from a genuine parameter mismatch here. Overriding
-// it is what the pre-0.8.6 hwRegsNeedUpdate hook did, but it contradicts the
-// default "forced native stays native" contract, so it is opt-in only.
-static bool tglBootKeepOverride() {
- static int v=-1;if(v<0)v=checkKernelArgument("-wex-tgl-edp-keep-override") ? 1 : 0;
- return v==1;
-}
 // A healthy firmware link alone does not justify suppressing a native
 // full modeset. Only arm the initial handoff when explicitly requested.
 template<class Read> void captureTGLBootPanels(Read read) {
@@ -18890,37 +18881,6 @@ uint32_t XE::wrapTGLGMBus(void *controller, uint32_t bus, uint32_t speed, void *
 	return result;
 }
 
-// A kept eDP framebuffer must stay kept for every later request as well. The
-// pre-0.8.6 hwRegsNeedUpdate hook re-validated each call and kept five of them
-// on this panel; a one-shot bootstrap decision lets the next request reprogram
-// the pipe and leaves the firmware-lit panel dark. Only active with
-// -wex-tgl-edp-keep-override, so the default native decision is unchanged.
-bool XE::selectTGLKeptMode(void *controller, void *fb, void *path, void *params,
-                           const void *timing, void *scaler) {
-    using Display13FBMemory::field;
-    auto self = callbackXE;
-    if (!tglBootKeepOverride() || !fb || !path || !timing || !params || !controller ||
-        fb != tglEDPKeptFB || controller != self->tglObservationController ||
-        field<void *>(fb,0x1d0) != controller) return false;
-    const auto pipe = field<uint32_t>(path,0x3640);
-    if (pipe >= 4) return false;
-    auto access = field<void *>(controller,0xc40);
-    if (!access || !self->orgTGLRegisterRead) return false;
-    const auto read = [&](uint32_t reg) {
-        return FunctionCast(wrapTGLRegisterRead,self->orgTGLRegisterRead)(access,reg);
-    };
-    Display13Handoff::Stream live {};
-    if (!TGLEDPHandoff::capture(read,pipe,live)) return false;
-    uint32_t plan[0xf0/4];
-    memcpy(plan,params,sizeof(plan));
-    IODetailedTimingInformationV2 retainedTiming;
-    if (pipe || !TGLEDPHandoff::preserveLive(live,timing,plan,0,retainedTiming)) return false;
-    static unsigned held {};
-    uint32_t record[] {__sync_add_and_fetch(&held,1),pipe,live.func,live.source};
-    IORegistryEntry::getRegistryRoot()->setProperty("TGLBootDepthHold",record,sizeof(record));
-    return true;
-}
-
 bool XE::selectTGLBootDepth(bool update, void *controller, void *fb, void *path, void *params,
                             const void *timing, void *scaler) {
     using Display13FBMemory::field;
@@ -19025,22 +18985,12 @@ bool XE::selectTGLBootDepth(bool update, void *controller, void *fb, void *path,
         IODetailedTimingInformationV2 retainedTiming;
         if (pipe || !TGLEDPHandoff::preserveLive(boot.firmware,timing,plan,ddi,retainedTiming))
             return finish(fallbackReason);
-        if (FunctionCast(wrapTGLRetainedMode,self->orgTGLRetainedMode)(controller,fb,path,plan,&retainedTiming,scaler)) {
-            // The donor demands a complete mode set although the running stream
-            // still matches the boot capture. A forced native decision and a
-            // parameter mismatch are indistinguishable from here, so the
-            // default stays native (finish 12) and the pre-0.8.6 suppression of
-            // that destructive full modeset is available only on explicit
-            // request (-wex-tgl-edp-keep-override).
-            if (!tglBootKeepOverride()) return finish(12);
-            __atomic_store_n(&boot.phase,Finished,__ATOMIC_RELEASE);
-            if (tglEDPLegacyFB==fb) tglEDPLegacyFB=nullptr;
-            record[5]=14;
-            IORegistryEntry::getRegistryRoot()->setProperty("TGLBootDepthEnd",record,sizeof(record));
-            tglEDPKeptFB=fb;
-            IORegistryEntry::getRegistryRoot()->setProperty("TGLBootDepthKept",record,sizeof(record));
-            return false;
-        }
+        // The donor demands a complete mode set although the running stream
+        // still matches the boot capture. A forced native decision and a
+        // parameter mismatch are indistinguishable at this boundary, so the
+        // native decision stands.
+        if (FunctionCast(wrapTGLRetainedMode,self->orgTGLRetainedMode)(controller,fb,path,plan,&retainedTiming,scaler))
+            return finish(12);
     }
     boot.fb=fb; boot.path=path; boot.mode=mode;
     memcpy(&boot.request,timing,sizeof(boot.request));
@@ -19088,8 +19038,7 @@ bool XE::wrapTGLRetainedMode(void *controller, void *fb, void *path, void *param
     auto mode=static_cast<uint32_t *>(params);
     if (rgb) prepareDisplay12RGBMode(controller,path,mode,false);
     const bool update=native(controller,fb,path,params,timing,scaler);
-    if (update) return selectTGLBootDepth(true,controller,fb,path,params,timing,scaler) &&
-                       !selectTGLKeptMode(controller,fb,path,params,timing,scaler);
+    if (update) return selectTGLBootDepth(true,controller,fb,path,params,timing,scaler);
     if (fb==tglEDPLegacyFB) return false;
     // A native partial decision also ends any bootstrap alternative.
     selectTGLBootDepth(false,controller,fb,path,params,timing,scaler);

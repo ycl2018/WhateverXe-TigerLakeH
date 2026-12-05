@@ -36,7 +36,6 @@ struct XE {
         return retained && fault==13;
     }
     static bool selectTGLBootDepth(bool,void*,void*,void*,void*,const void*,void*);
-    static bool selectTGLKeptMode(void*,void*,void*,void*,const void*,void*);
     static bool wrapTGLRetainedMode(void*,void*,void*,void*,const void*,void*);
 } self,*callbackXE=&self;
 #define FunctionCast(fn,p) (p)
@@ -45,9 +44,6 @@ struct XE {
 
 static std::map<uint32_t,uint32_t> registers;
 static uint32_t reg(void*,uint32_t r) {return registers.at(r);}
-// The repeated-keep path needs live register reads and a retained-timing model
-// that this fixture does not provide; it is exercised separately.
-bool XE::selectTGLKeptMode(void*,void*,void*,void*,const void*,void*) { return false; }
 unsigned XE::wrapTGLReadAUX(void*,unsigned r,void *data,unsigned len) {
     auto out=static_cast<uint8_t*>(data); memset(out,0,len);
     switch(r) {
